@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.collections import LineCollection, PatchCollection
 from matplotlib.patches import Circle
 
 
@@ -24,6 +25,7 @@ def plot_network_architecture(layer_sizes: list[int], activations: list[np.ndarr
 
     x_positions = np.linspace(0, 1, len(layer_sizes))
     layer_coords = []
+    neurons, neuron_colors = [], []
 
     for li, (n_show, n_real, x) in enumerate(zip(displayed, layer_sizes, x_positions)):
         ys = np.linspace(0.1, 0.9, n_show) if n_show > 1 else np.array([0.5])
@@ -39,8 +41,8 @@ def plot_network_architecture(layer_sizes: list[int], activations: list[np.ndarr
 
         for i, (cx, cy) in enumerate(zip([x] * n_show, ys)):
             intensity = float(act_vec[i]) if act_vec is not None else 0.35
-            color = (0.2 + 0.8 * intensity, 0.5 + 0.3 * intensity, 1.0)
-            ax.add_patch(Circle((cx, cy), 0.018, color=color, ec="white", lw=0.6, zorder=3))
+            neurons.append(Circle((cx, cy), 0.018))
+            neuron_colors.append((0.2 + 0.8 * intensity, 0.5 + 0.3 * intensity, 1.0))
 
         # Label
         label = f"Input\n({n_real})" if li == 0 else (
@@ -51,11 +53,18 @@ def plot_network_architecture(layer_sizes: list[int], activations: list[np.ndarr
             ax.text(x, 0.95, f"showing {n_show}/{n_real}", ha="center",
                     color="#888", fontsize=7, style="italic")
 
-    # Connections between layers (subset, for clarity)
-    for li in range(len(layer_coords) - 1):
-        for (x1, y1) in layer_coords[li]:
-            for (x2, y2) in layer_coords[li + 1]:
-                ax.plot([x1, x2], [y1, y2], color="#3a3f55", lw=0.4, zorder=1)
+    # Connections between layers (subset, for clarity). One LineCollection
+    # instead of one ax.plot() per line: up to ~1,300 Line2D artists made this
+    # figure take most of a second to draw on every rerun.
+    segments = [
+        [(x1, y1), (x2, y2)]
+        for li in range(len(layer_coords) - 1)
+        for (x1, y1) in layer_coords[li]
+        for (x2, y2) in layer_coords[li + 1]
+    ]
+    ax.add_collection(LineCollection(segments, colors="#3a3f55", linewidths=0.4, zorder=1))
+    ax.add_collection(PatchCollection(neurons, facecolors=neuron_colors, edgecolors="white",
+                                      linewidths=0.6, zorder=3))
 
     ax.set_xlim(-0.05, 1.05)
     ax.set_ylim(-0.05, 1.05)

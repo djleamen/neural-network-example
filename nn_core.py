@@ -98,10 +98,15 @@ def train_model(
 
 
 def get_layer_activations(model: tf.keras.Model, x: np.ndarray) -> list[np.ndarray]:
-    """Return activations from every Dense layer for input x (shape (1, 784))."""
+    """Return activations from every Dense layer for input x (shape (1, 784)).
+
+    The last entry is the output layer, i.e. the probability of each digit.
+    """
     outputs = [layer.output for layer in model.layers if isinstance(layer, layers.Dense)]
     activation_model = tf.keras.Model(inputs=model.inputs, outputs=outputs)
-    acts = activation_model.predict(x, verbose=0)
-    if not isinstance(acts, list):
+    # Calling the model directly skips predict()'s per-call setup, which costs
+    # ~50 ms for a single image; this runs on every stroke drawn on the canvas.
+    acts = activation_model(x, training=False)
+    if not isinstance(acts, (list, tuple)):
         acts = [acts]
-    return acts
+    return [np.asarray(a) for a in acts]

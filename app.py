@@ -219,7 +219,9 @@ with tab_predict:
                 arr = np.array(img).astype("float32") / 255.0
                 x = arr.reshape(1, 784)
 
-                probs = ss.model.predict(x, verbose=0)[0]
+                # One forward pass gives every layer; the last one is the prediction
+                acts = get_layer_activations(ss.model, x)
+                probs = acts[-1][0]
                 guess = int(np.argmax(probs))
 
                 st.markdown(
@@ -235,7 +237,6 @@ with tab_predict:
                     )
 
                 st.markdown("**Activations through each layer**")
-                acts = get_layer_activations(ss.model, x)
                 sizes = [784, *ss.config.hidden_layers, 10]
                 fig = plot_network_architecture(sizes, activations=acts)
                 st.pyplot(fig, use_container_width=True)

@@ -207,6 +207,9 @@ with tab_predict:
                 background_color="#000000",
                 height=280, width=280,
                 drawing_mode="freedraw",
+                # Since streamlit-drawable-canvas 0.10, image_data raises
+                # unless the pixels are asked for
+                return_image_data=True,
                 key="canvas",
             )
             st.caption("Tip: draw it nice and big, centered in the box.")

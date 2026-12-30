@@ -13,6 +13,7 @@ from streamlit_drawable_canvas import st_canvas
 from nn_core import (
     NetworkConfig,
     build_model,
+    canvas_to_mnist,
     get_layer_activations,
     load_mnist,
     train_model,
@@ -30,7 +31,13 @@ ss = st.session_state
 ss.setdefault("model", None)
 ss.setdefault("history", None)
 ss.setdefault("config", None)
-ss.setdefault("data", None)
+
+
+@st.cache_resource(show_spinner="Loading MNIST handwritten digits...")
+def mnist():
+    """Load MNIST once per server; it is ~220 MB, too much to keep per session."""
+    return load_mnist()
+
 
 st.title("Neural Network Playground")
 st.caption(
@@ -97,7 +104,7 @@ with tab_build:
             help="How big a step to take when adjusting weights. Too big = unstable, too small = slow.",
         )
 
-        if st.button("Create network", type="primary", use_container_width=True):
+        if st.button("Create network", type="primary", width="stretch"):
             cfg = NetworkConfig(
                 hidden_layers=hidden_layers,
                 activation=activation,
@@ -113,7 +120,7 @@ with tab_build:
         st.markdown("**Architecture preview**")
         preview_sizes = [784, *hidden_layers, 10]
         fig = plot_network_architecture(preview_sizes)
-        st.pyplot(fig, use_container_width=True)
+        st.pyplot(fig, width="stretch")
         total_params = 0
         prev = 784
         for h in hidden_layers:
@@ -145,10 +152,7 @@ with tab_train:
             )
 
         if st.button("Train network", type="primary"):
-            if ss.data is None:
-                with st.spinner("Loading MNIST handwritten digits..."):
-                    ss.data = load_mnist()
-
+            data = mnist()
             progress = st.progress(0.0, text="Starting...")
             metric_box = st.empty()
             epoch_state = {"n": 0}
@@ -167,14 +171,18 @@ with tab_train:
                     f"val_acc `{logs.get('val_accuracy', 0):.3f}`"
                 )
 
-            # Rebuild a fresh model so re-training starts from scratch
-            ss.model = build_model(ss.config)
+            # Rebuild a fresh model so re-training starts from scratch. It only
+            # replaces the current one once trained: clicking anything during
+            # training stops this run, and Predict must not get a half-trained
+            # network.
+            model = build_model(ss.config)
             history = train_model(
-                ss.model, ss.data,
+                model, data,
                 epochs=epochs, batch_size=batch_size,
                 train_size=train_size,
                 on_epoch_end=cb,
             )
+            ss.model = model
             ss.history = history
             progress.empty()
             st.success(
@@ -183,7 +191,7 @@ with tab_train:
             )
 
         if ss.history is not None:
-            st.pyplot(plot_history(ss.history), use_container_width=True)
+            st.pyplot(plot_history(ss.history), width="stretch")
             st.caption(
                 "Loss goes **down** and accuracy goes **up** as the network learns. "
                 "If validation lines diverge from training lines, the network is memorizing "
@@ -212,15 +220,14 @@ with tab_predict:
                 return_image_data=True,
                 key="canvas",
             )
-            st.caption("Tip: draw it nice and big, centered in the box.")
+            st.caption("Tip: draw one digit, any size. It is scaled and centered for the "
+                       "network. Hover over the box for undo and reset.")
 
         with col_result:
-            if canvas.image_data is not None and canvas.image_data.any():
-                # Convert canvas → 28x28 grayscale, like MNIST
-                img = Image.fromarray(canvas.image_data.astype("uint8"))
-                img = img.convert("L").resize((28, 28), Image.LANCZOS)
-                arr = np.array(img).astype("float32") / 255.0
-                x = arr.reshape(1, 784)
+            digit = None if canvas.image_data is None else canvas_to_mnist(
+                canvas.image_data)
+            if digit is not None:
+                x = digit.reshape(1, 784)
 
                 # One forward pass gives every layer; the last one is the prediction
                 acts = get_layer_activations(ss.model, x)
@@ -230,19 +237,20 @@ with tab_predict:
                 st.markdown(
                     f"### Prediction: **{guess}**  ({probs[guess] * 100:.1f}% sure)")
                 st.pyplot(plot_prediction_bars(probs),
-                          use_container_width=True)
+                          width="stretch")
 
                 with st.expander("🔍 What the network actually sees (28×28 pixels)"):
                     st.image(
-                        ImageOps.invert(img.convert("L")).resize(
-                            (140, 140), Image.NEAREST),
-                        caption="Downscaled input",
+                        ImageOps.invert(Image.fromarray(
+                            (digit * 255).astype("uint8"))).resize(
+                                (140, 140), Image.NEAREST),
+                        caption="Your digit, scaled and centered like MNIST",
                     )
 
                 st.markdown("**Activations through each layer**")
                 sizes = [784, *ss.config.hidden_layers, 10]
                 fig = plot_network_architecture(sizes, activations=acts)
-                st.pyplot(fig, use_container_width=True)
+                st.pyplot(fig, width="stretch")
                 st.caption(
                     "Brighter neurons are firing harder. The brightest output neuron "
                     "on the right is the network's guess."

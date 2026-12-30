@@ -8,6 +8,7 @@ from typing import Callable
 
 import numpy as np
 import tensorflow as tf
+from PIL import Image
 from tensorflow.keras import layers, models
 
 
@@ -31,6 +32,40 @@ def load_mnist():
     x_train = x_train.reshape(-1, 784).astype("float32") / 255.0
     x_test = x_test.reshape(-1, 784).astype("float32") / 255.0
     return (x_train, y_train), (x_test, y_test)
+
+
+def canvas_to_mnist(rgba: np.ndarray) -> np.ndarray | None:
+    """Turn a canvas drawing into a 28x28 image laid out like an MNIST digit.
+
+    MNIST digits were scaled to fit a 20x20 box and then centered in the 28x28
+    image by center of mass. The network only ever sees digits prepared that
+    way, so a drawing has to go through the same steps: just shrinking the
+    canvas loses most of the accuracy as soon as the digit is off-center.
+
+    Returns float32 pixels in [0, 1], or None if nothing has been drawn.
+    """
+    drawing = Image.fromarray(rgba.astype("uint8")).convert("L")
+    box = drawing.getbbox()
+    if box is None:
+        return None
+    digit = drawing.crop(box)
+    scale = 20 / max(digit.size)
+    size = tuple(max(1, round(side * scale)) for side in digit.size)
+    pixels = np.asarray(digit.resize(size, Image.LANCZOS), dtype="float32") / 255.0
+
+    height, width = pixels.shape
+    total = pixels.sum()
+    if total == 0:
+        return None
+    center_y = (pixels.sum(axis=1) @ np.arange(height)) / total
+    center_x = (pixels.sum(axis=0) @ np.arange(width)) / total
+    # Keep the digit inside the image even when its mass is far to one side
+    top = int(np.clip(round(13.5 - center_y), 0, 28 - height))
+    left = int(np.clip(round(13.5 - center_x), 0, 28 - width))
+
+    image = np.zeros((28, 28), dtype="float32")
+    image[top:top + height, left:left + width] = pixels
+    return image
 
 
 def build_model(cfg: NetworkConfig) -> tf.keras.Model:
@@ -90,7 +125,10 @@ def train_model(
         y_train,
         epochs=epochs,
         batch_size=batch_size,
-        validation_data=(x_test[:2000], y_test[:2000]),
+        # All 10,000 test digits: the first 2,000 alone are harder than average
+        # and under-report accuracy by 2-3 points
+        validation_data=(x_test, y_test),
+        validation_batch_size=1024,
         verbose=0,
         callbacks=callbacks,
     )
@@ -103,7 +141,7 @@ def get_layer_activations(model: tf.keras.Model, x: np.ndarray) -> list[np.ndarr
     The last entry is the output layer, i.e. the probability of each digit.
     """
     outputs = [layer.output for layer in model.layers if isinstance(layer, layers.Dense)]
-    activation_model = tf.keras.Model(inputs=model.inputs, outputs=outputs)
+    activation_model = tf.keras.Model(inputs=model.inputs[0], outputs=outputs)
     # Calling the model directly skips predict()'s per-call setup, which costs
     # ~50 ms for a single image; this runs on every stroke drawn on the canvas.
     acts = activation_model(x, training=False)
